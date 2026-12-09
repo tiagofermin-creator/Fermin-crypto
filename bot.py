@@ -17,7 +17,11 @@ error=None
 BASE='https://api.binance.com'
 
 def api(path, **params):
-    r=requests.get(BASE+path,params=params,timeout=15); r.raise_for_status(); return r.json()
+    response = requests.get(BASE + path, params=params, timeout=15)
+    if not response.ok:
+        print(f"Binance public GET {path}: HTTP {response.status_code}", flush=True)
+        raise RuntimeError(f"BINANCE_HTTP_{response.status_code}")
+    return response.json()
 
 def load():
     with sqlite3.connect(DB) as c:
