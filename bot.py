@@ -4,9 +4,9 @@ from flask import Flask, jsonify
 from openai import OpenAI
 
 CAPITAL=float(os.getenv('CAPITAL_BRL','100'))
-TP=float(os.getenv('TAKE_PROFIT_PCT','1000'))/100
+TP=float(os.getenv('TAKE_PROFIT_PCT','3'))/100
 SL=float(os.getenv('STOP_LOSS_PCT','1.5'))/100
-DAILY=float(os.getenv('DAILY_LOSS_PCT','10'))/100
+DAILY=float(os.getenv('DAILY_LOSS_PCT','3'))/100
 FEE=0.001
 INTERVAL=max(60,int(os.getenv('INTERVAL_SECONDS','120')))
 DB=os.getenv('DB_PATH','/data/bot.sqlite')
