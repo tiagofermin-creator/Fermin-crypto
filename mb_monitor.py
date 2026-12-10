@@ -9,7 +9,10 @@ from flask import Flask, jsonify
 
 app = Flask(__name__)
 BASE = "https://api.mercadobitcoin.net/api/v4"
-PAIR = "BTC-BRL"
+PAIRS = ("BTC-BRL", "ETH-BRL", "LTC-BRL")
+BUDGET = 5.0  # 25% de uma banca simulada de R$ 20
+TAKER = 0.007
+TARGET = 1.03
 PERIODS = 20
 state = {"status": "STARTING"}
 
@@ -39,16 +42,14 @@ def consecutive_closes(candles, boundary):
     return list(reversed(closes))
 
 
-def snapshot(now):
+def pair_snapshot(pair, now, ticker, rules):
     boundary = now // 300 * 300
-    data = market("candles", symbol=PAIR, resolution="1m", to=boundary-1, countback=500)
+    data = market("candles", symbol=pair, resolution="1m", to=boundary-1, countback=500)
     closes = consecutive_closes(data, boundary)
-    rules = market("symbols", symbols=PAIR)
-    index = rules["symbol"].index(PAIR)
-    ticker = next(row for row in market("tickers", symbols=PAIR) if row["pair"] == PAIR)
-    result = dict(status="WAITING_FOR_HISTORY", pair=PAIR, last_brl=ticker["last"],
+    index = rules["symbol"].index(pair)
+    result = dict(status="WAITING_FOR_HISTORY", pair=pair, last_brl=ticker["last"],
                   quote_timestamp=ticker["date"], min_brl=rules["min-cost"][index],
-                  min_btc=rules["min-volume"][index], consecutive_5m=len(closes),
+                  min_quantity=rules["min-volume"][index], consecutive_5m=len(closes),
                   required_5m=PERIODS, window_end_utc=boundary, signal=None)
     if len(closes) == PERIODS:
         fast = sum(closes[-5:]) / 5
@@ -58,6 +59,73 @@ def snapshot(now):
                       signal="BUY_CANDIDATE" if fast > slow and 0.002 < momentum < 0.02 else "NO_SIGNAL")
     return result
 
+
+def order_costs(book, min_brl, min_qty):
+    asks = sorted((float(p), float(q)) for p, q in book["asks"] if float(p)>0 and float(q)>0)
+    bids = sorted(((float(p), float(q)) for p, q in book["bids"] if float(p)>0 and float(q)>0), reverse=True)
+    if not asks or not bids or bids[0][0] > asks[0][0]:
+        return {"status":"INVALID_BOOK"}
+    spend = BUDGET / (1 + TAKER)
+    left, qty = spend, 0.0
+    for price, volume in asks:
+        amount = min(left, price * volume)
+        qty += amount / price
+        left -= amount
+        if left < 1e-10:
+            break
+    if left > 1e-8 or qty < min_qty or spend < min_brl:
+        return {"status":"BUY_UNAVAILABLE"}
+    remaining, proceeds = qty, 0.0
+    for price, volume in bids:
+        fill = min(remaining, volume)
+        proceeds += fill * price
+        remaining -= fill
+        if remaining < 1e-12:
+            break
+    if remaining > 1e-12 or proceeds * TARGET < min_brl:
+        return {"status":"SELL_UNAVAILABLE"}
+    after_fee = proceeds * (1 - TAKER)
+    target_net = after_fee * TARGET - BUDGET
+    stop_net = after_fee * 0.985 - BUDGET
+    raw = os.getenv("OTHER_COST_PER_TRADE_BRL")
+    allocated = float(raw) if raw else None
+    if allocated is not None and (not math.isfinite(allocated) or allocated < 0):
+        raise ValueError("invalid allocated cost")
+    return {"status":"ESTIMATE", "fee_each_side_pct":TAKER*100,
+            "spread_pct":100*(asks[0][0]/bids[0][0]-1),
+            "net_target_before_overhead_brl":round(target_net,6),
+            "net_stop_before_overhead_brl":round(stop_net,6),
+            "allocated_other_cost_brl":allocated,
+            "net_if_target_brl":None if allocated is None else round(target_net-allocated,6),
+            "break_even_move_pct":None if allocated is None else round(100*((BUDGET+allocated)/after_fee-1),4)}
+
+
+def snapshot(now):
+    symbols = ",".join(PAIRS)
+    rules = market("symbols", symbols=symbols)
+    tickers = {x["pair"]:x for x in market("tickers", symbols=symbols)}
+    rows = []
+    for pair in PAIRS:
+        try:
+            row = pair_snapshot(pair, now, tickers[pair], rules)
+            book = market(pair + "/orderbook")
+            row["costs"] = order_costs(book, float(row["min_brl"]), float(row["min_quantity"]))
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
+            row = {"pair":pair,"status":"DATA_ERROR","error":type(exc).__name__}
+        rows.append(row)
+        time.sleep(1.1)
+    candidates = [r for r in rows if r.get("signal")=="BUY_CANDIDATE"
+                  and (r.get("costs",{}).get("net_if_target_brl") or 0)>0]
+    best = max(candidates, key=lambda r:r["costs"]["net_if_target_brl"], default=None)
+    # Preserve BTC monitoring fields used by existing clients.
+    result = dict(rows[0])
+    if "min_quantity" in result:
+        result["min_btc"] = result["min_quantity"]
+    result.update(markets=rows, simulated_trade_brl=BUDGET,
+                  best_conditional_candidate=best["pair"] if best else None,
+                  decision="PAPER_CANDIDATE" if best else "NO_TRADE",
+                  cost_config="SET" if os.getenv("OTHER_COST_PER_TRADE_BRL") else "OTHER_COSTS_UNKNOWN")
+    return result
 
 def monitor():
     global state
