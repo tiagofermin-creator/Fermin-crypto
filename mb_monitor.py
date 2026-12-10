@@ -10,6 +10,7 @@ from flask import Flask, jsonify
 app = Flask(__name__)
 BASE = "https://api.mercadobitcoin.net/api/v4"
 PAIR = "BTC-BRL"
+PERIODS = 20
 state = {"status": "STARTING"}
 
 
@@ -29,11 +30,12 @@ def consecutive_closes(candles, boundary):
         if stamp % 60 == 0 and math.isfinite(price) and price > 0 and stamp < boundary:
             minutes[stamp] = price
     closes = []
-    for distance in range(1, 26):
+    for distance in range(1, PERIODS + 1):
         start = boundary - 300 * distance
-        if any(start + offset not in minutes for offset in range(0, 300, 60)):
+        observed = [minutes[t] for t in range(start, start + 300, 60) if t in minutes]
+        if not observed:
             break
-        closes.append(minutes[start + 240])
+        closes.append(observed[-1])
     return list(reversed(closes))
 
 
@@ -47,8 +49,8 @@ def snapshot(now):
     result = dict(status="WAITING_FOR_HISTORY", pair=PAIR, last_brl=ticker["last"],
                   quote_timestamp=ticker["date"], min_brl=rules["min-cost"][index],
                   min_btc=rules["min-volume"][index], consecutive_5m=len(closes),
-                  required_5m=25, window_end_utc=boundary, signal=None)
-    if len(closes) == 25:
+                  required_5m=PERIODS, window_end_utc=boundary, signal=None)
+    if len(closes) == PERIODS:
         fast = sum(closes[-5:]) / 5
         slow = sum(closes[-20:]) / 20
         momentum = closes[-1] / closes[-4] - 1
