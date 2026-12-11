@@ -12,6 +12,7 @@
 <p id="notice" class="notice" role="status" hidden></p>
 <section class="hero"><div class="row"><span class="eyebrow">Mercado Bitcoin</span><span class="mode" id="mode">Conectando</span></div>
 <h1 id="decision">Consultando o robô…</h1><dl><div><dt>Execução</dt><dd id="execution">—</dd></div><div><dt>Valor de referência</dt><dd id="budget">—</dd></div><div><dt>Última leitura · Brasília</dt><dd id="updated">—</dd></div></dl></section>
+<section><h2>Teste em simulação · Queda e recuperação</h2><article><div class="row"><h3 id="paperStatus">Carregando…</h3><span class="badge">Saldo virtual</span></div><p>R$ 20 iniciais · R$ 5 por entrada · alvo líquido de 1% · saída por queda de 1,5% sobre a entrada.</p><dl class="details" style="overflow-wrap:anywhere;text-align:right" id="paperFields"></dl></article></section>
 <h2>Mercados monitorados</h2><div class="grid" id="markets"></div>
 <p class="note">Líquido no alvo é uma estimativa para uma alta de 3%, considerando taxas, spread e custos configurados. O painel não exibe saldo, histórico de ordens ou lucro realizado.</p>
 <footer>Atualização automática a cada 30 s · <a href="/health">Diagnóstico do robô</a></footer>
@@ -72,7 +73,17 @@ async function update(){
     el('notice').hidden=false;if(!loaded){el('mode').textContent='Sem conexão';el('decision').textContent='Dados indisponíveis';}
   }finally{clearTimeout(timer);button.disabled=false;}
 }
-el('refresh').addEventListener('click',update);
+async function paper(){
+  try{
+    const response=await fetch('/paper',{cache:'no-store',signal:AbortSignal.timeout(12000)});
+    if(!response.ok)throw Error();
+    const p=await response.json();
+    el('paperStatus').textContent=p.status;
+    el('paperFields').replaceChildren(field('Caixa virtual',format(p.cash,money)),field('Resultado realizado',format(p.realized,money)),field('Operações encerradas',p.closed??'—'),field('Posição virtual',p.position?.pair||'Nenhuma'),field('Última operação',p.last?p.last.side+' · '+p.last.pair+' · '+format(p.last.price,money):'Nenhuma'),field('Pares consultados',(p.checked||[]).map(s=>s.split('-')[0]).join(', ')||'—'),field('Última leitura',p.updated?clock.format(p.updated*1000):'—'));
+  }catch{el('paperStatus').textContent='Simulação sem atualização';}
+}
+paper();setInterval(()=>{if(!document.hidden)paper()},30000);
+el('refresh').addEventListener('click',()=>{update();paper()});
 update();setInterval(()=>{if(!document.hidden)update()},30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)update()});
 </script>
