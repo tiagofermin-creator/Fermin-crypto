@@ -22,8 +22,8 @@
 <dl class="details" id="realData"></dl></article></section>
 <section><h2>Verificação a cada 10 minutos</h2><article><p id="checkResult" role="status">Aguardando a primeira verificação</p><div id="checkTime" class="muted"></div></article></section>
 <section><h2>Teste em simulação · Queda e recuperação</h2><article><div class="row"><h3 id="paperStatus">Carregando…</h3><span class="badge">Saldo virtual</span></div><p>R$ 20 iniciais · R$ 5 por entrada · alvo líquido de 1% · saída por queda de 1,5% sobre a entrada.</p><dl class="details" style="overflow-wrap:anywhere;text-align:right" id="paperFields"></dl></article></section>
-<h2>Mercados monitorados</h2><div class="grid" id="markets"></div>
-<p class="note">Líquido no alvo é uma estimativa para uma alta de 3%, considerando taxas, spread e custos configurados. Veja os fechamentos na seção privada.</p>
+<h2>Queda direta · ordens limitadas</h2><p class="note" id="universe"></p><div class="grid" id="markets"></div>
+<p class="note">O robô procura quedas de pelo menos 2% entre fechamentos de 15 minutos e confere o preço novamente antes de comprar. Uma posição por vez. Alvo estimado de 1% líquido. A queda de 1,5% desde a entrada aciona a tentativa de venda. A ordem limitada pode não executar.</p>
 <section><h2>Comparativo histórico · simulação</h2>
 <article><div class="row"><label for="pair">Par em reais</label><select id="pair" aria-label="Par do teste"></select></div>
 <p class="note">Queda direta · Compra simulada após queda de pelo menos 2% entre fechamentos de 15 minutos, se a queda persistir na abertura seguinte. Venda com ganho líquido estimado de 1% ou saída de proteção a −1,5% do preço de compra.</p>
@@ -61,12 +61,9 @@ function card(m){
   head.append(node('h3',m.pair),node('span','BRL','badge'));
   const names={BUY_CANDIDATE:'Sinal de compra',NO_SIGNAL:'Sem sinal',WAITING_FOR_HISTORY:'Formando histórico',DATA_ERROR:'Falha nos dados'};
   const signal=node('div',names[m.signal]||names[m.status]||m.status||'Aguardando','signal');
-  const periods=node('progress',null,'meter');
-  periods.max=m.required_5m||20; periods.value=m.consecutive_5m||0;
-  periods.setAttribute('aria-label','Histórico de períodos de cinco minutos');
-  const c=m.costs||{}, details=node('dl',null,'details');
-  details.append(field('Períodos de 5 min',m.required_5m?periods.value+' / '+periods.max:'—'),field('Spread',format(c.spread_pct,pct,'%')),field('Líquido no alvo',format(c.net_if_target_brl,money)));
-  box.append(head,node('p',format(m.last_brl,money),'price'),signal,periods,details); return box;
+  const details=node('dl',null,'details');
+  details.append(field('Variação em 15 min',format(m.change,pct,'%')),field('Spread',format(m.costs?.spread_pct,pct,'%')));
+  box.append(head,node('p',Number(m.last_brl).toLocaleString('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:10}),'price'),signal,details); return box;
 }
 let loaded=false;
 async function update(){
@@ -79,7 +76,7 @@ async function update(){
     const d=await res.json();
     if(!d.mode)throw Error();
     const modes={LIVE:'Modo real',READ_ONLY:'Somente leitura'};
-    const states={NO_TRADE:'Sem operação',ORDER_PENDING:'Ordem pendente',POSITION_OPEN:'Posição aberta',ACCOUNT_READ_VERIFIED:'Leitura da conta validada',RECONCILED:'Ordem conciliada',DISABLED:'Desativada',WAITING_FOR_NEW_SIGNAL:'Aguardando novo sinal',BELOW_MINIMUM:'Abaixo do mínimo'};
+    const states={WAITING_FOR_DATA:'Aguardando coleta',RESIDUAL_REVIEW:'Saldo residual para revisão',NO_TRADE:'Sem operação',ORDER_PENDING:'Ordem pendente',POSITION_OPEN:'Posição aberta',ACCOUNT_READ_VERIFIED:'Leitura da conta validada',RECONCILED:'Ordem conciliada',DISABLED:'Desativada',WAITING_FOR_NEW_SIGNAL:'Aguardando novo sinal',BELOW_MINIMUM:'Abaixo do mínimo'};
     const check=d.last_check;
     const issues=check?[...check.issues]:['Aguardando a primeira verificação'];
     if(check && Date.now()/1000-check.at>660)issues.push('Verificação atrasada');
@@ -89,10 +86,11 @@ async function update(){
     el('decision').textContent=d.best_conditional_candidate?'Candidato: '+d.best_conditional_candidate:d.decision==='NO_TRADE'?'Sem entrada indicada':'Aguardando dados';
     el('execution').textContent=states[d.execution_status]||d.execution_status||'—';
     el('budget').textContent=format(d.simulated_trade_brl,money);
+    el('universe').textContent=d.universe?d.universe+' pares pesquisados · '+d.listed+' listados · '+d.markets.length+' com liquidez e histórico suficientes'+(d.errors?.length?' · falha na leitura de '+d.errors.join(', '):''):'Aguardando a coleta dos 48 pares.';
     el('updated').textContent=d.checked_at_utc?clock.format(d.checked_at_utc*1000):'—';
     el('markets').replaceChildren(...(d.markets||[]).map(card));
-    const stale=Date.now()/1000-d.checked_at_utc>150;
-    const warning=d.status==='DATA_ERROR'?'Falha na coleta de dados de mercado.':stale?'Leitura atrasada. Confira o horário acima.':!d.markets?.length?'Aguardando dados dos mercados.':'';
+    const stale=Date.now()/1000-d.checked_at_utc>780;
+    const warning=d.status==='DATA_ERROR'?'Falha na coleta de dados de mercado.':stale?'Leitura atrasada. Confira o horário acima.':!d.markets?.length?(d.status==='READY'?'Nenhum par elegível agora.':'Aguardando dados dos mercados.'):'';
     el('notice').textContent=warning;el('notice').hidden=!warning;loaded=true;
   }catch{
     el('checkResult').textContent='Verificação indisponível';
