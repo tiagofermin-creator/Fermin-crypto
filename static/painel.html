@@ -6,16 +6,35 @@
 <title>Fermin Crypto · Monitor</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f3f5ef;color:#142725;font:16px/1.5 Inter,system-ui,sans-serif}main{max-width:1050px;margin:auto;padding:28px 20px 60px}header,.row,.section-title{display:flex;align-items:center;justify-content:space-between;gap:12px}.brand{font-weight:780;letter-spacing:-.03em}.brand b{background:#b3ed79;border-radius:8px;padding:5px 9px;margin-right:8px;color:#203521}button{border:1px solid #afbbb1;background:transparent;color:inherit;border-radius:24px;padding:10px 15px;font:inherit;cursor:pointer}button:disabled{opacity:.65}.hero{background:#112426;color:#eff6ec;border-radius:22px;padding:clamp(22px,4vw,42px);margin:24px 0}.mode{background:#c8efa5;color:#193321;border-radius:20px;padding:4px 12px;font-size:.85rem;font-weight:750}.eyebrow,dt,.muted{color:#4c605b}.hero .eyebrow,.hero dt{color:#bdcfc7}h1{font-size:clamp(2.1rem,6vw,4rem);line-height:1.05;letter-spacing:-.055em;margin:22px 0}dl{margin:0}dd{margin:3px 0 0;font-variant-numeric:tabular-nums;font-weight:650}dt{font-size:.83rem}.hero dl{border-top:1px solid #445957;padding-top:15px;display:flex;flex-wrap:wrap;gap:18px 45px}h2{font-size:1.45rem;letter-spacing:-.03em}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:14px}article{padding:20px;background:white;border:1px solid #d7ded4;border-radius:17px}h3{margin:0;font-size:1.15rem}.price{font-size:1.7rem;font-weight:700;letter-spacing:-.045em;margin:16px 0 4px}.signal{font-size:.89rem;color:#415c4a}.details{display:grid;gap:9px;border-top:1px solid #dce2d8;padding-top:14px}.details div{display:flex;align-items:baseline;justify-content:space-between;gap:8px}.details dd{margin:0}.meter{height:5px;width:100%;accent-color:#497745;margin:8px 0 16px}.notice{background:#ffe5b6;color:#482e0c;padding:12px 16px;border-radius:12px}.note,footer{font-size:.88rem;color:#52635d}footer{margin-top:28px}a{color:inherit}button:focus-visible,a:focus-visible{outline:3px solid #418651}.badge{font:600 .8rem system-ui;color:#45604a;background:#edf2e9;padding:4px 8px;border-radius:10px}
+[hidden]{display:none!important}form{display:flex;flex-wrap:wrap;gap:10px}input,select{border:1px solid #afbbb1;border-radius:12px;padding:10px;font:inherit;background:white;color:inherit;min-width:0}input{flex:1 1 180px}table{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:10px 2px;border-bottom:1px solid #e1e7dd}th:first-child,td:first-child{text-align:left}.loss{color:#a43024}.gain{color:#146537}summary{cursor:pointer}#realData{margin-top:16px}#realData:empty{display:none}
 </style>
 <main>
 <header><div class="brand"><b>F</b> Fermin Crypto</div><button id="refresh">Atualizar</button></header>
 <p id="notice" class="notice" role="status" hidden></p>
 <section class="hero"><div class="row"><span class="eyebrow">Mercado Bitcoin</span><span class="mode" id="mode">Conectando</span></div>
 <h1 id="decision">Consultando o robô…</h1><dl><div><dt>Execução</dt><dd id="execution">—</dd></div><div><dt>Valor de referência</dt><dd id="budget">—</dd></div><div><dt>Última leitura · Brasília</dt><dd id="updated">—</dd></div></dl></section>
+<section><h2>Resultado real · privado</h2>
+<article><form id="access" method="post" action="/results">
+<input aria-label="Senha do painel" type="password" id="pass" autocomplete="current-password" placeholder="Senha do painel" required>
+<button>Consultar</button></form>
+<button id="hide" hidden>Ocultar resultados</button>
+<p class="note" id="privacy" role="status">Use a senha exclusiva do painel. A consulta usa os registros do robô.</p>
+<dl class="details" id="realData"></dl></article></section>
 <section><h2>Verificação a cada 10 minutos</h2><article><p id="checkResult" role="status">Aguardando a primeira verificação</p><div id="checkTime" class="muted"></div></article></section>
 <section><h2>Teste em simulação · Queda e recuperação</h2><article><div class="row"><h3 id="paperStatus">Carregando…</h3><span class="badge">Saldo virtual</span></div><p>R$ 20 iniciais · R$ 5 por entrada · alvo líquido de 1% · saída por queda de 1,5% sobre a entrada.</p><dl class="details" style="overflow-wrap:anywhere;text-align:right" id="paperFields"></dl></article></section>
 <h2>Mercados monitorados</h2><div class="grid" id="markets"></div>
-<p class="note">Líquido no alvo é uma estimativa para uma alta de 3%, considerando taxas, spread e custos configurados. O painel não exibe saldo, histórico de ordens ou lucro realizado.</p>
+<p class="note">Líquido no alvo é uma estimativa para uma alta de 3%, considerando taxas, spread e custos configurados. Veja os fechamentos na seção privada.</p>
+<section><h2>Comparativo histórico · simulação</h2>
+<article><div class="row"><label for="pair">Par em reais</label><select id="pair" aria-label="Par do teste"></select></div>
+<p id="when" class="note">Coletando histórico…</p>
+<table><thead><tr><th>Estratégia</th><th>Vendas</th><th>Acerto</th><th>Líquido</th></tr></thead><tbody id="trials"></tbody></table>
+<p class="note" id="coverage"></p>
+<details><summary>Como o teste funciona</summary>
+<p>Até 7 dias, em períodos de 15 minutos. Cada cenário usa R$ 15 por entrada e uma posição por vez. A coleta procura até 12 pares com spread atual de até 0,5%, volume suficiente no melhor preço e ao menos 96 períodos.</p>
+<p>Queda exige fechamento em alta pelo menos 2% abaixo da média dos quatro últimos fechamentos. Rompimento exige fechamento acima das três máximas anteriores.</p>
+<p>Compra a mercado na próxima abertura ou limitada abaixo do último fechamento por um período, simulada se o preço atravessar o limite após abrir acima dele. A fila real pode impedir a execução. Taxas estimadas de 0,30% na entrada limitada e 0,70% nas demais ordens.</p>
+<p>Alvo de alta de 3% e saída por queda de 1,5%. O teste prioriza a perda se ambos ocorrerem no mesmo período. Usa o spread atual como aproximação, pode ter lacunas e exclui posições em aberto e mensalidade. Cada cenário é independente.</p></details>
+</article></section>
 <footer>Atualização automática a cada 30 s · <a href="/health">Diagnóstico do robô</a></footer>
 </main>
 <script>
@@ -89,8 +108,81 @@ async function paper(){
     el('paperFields').replaceChildren(field('Caixa virtual',format(p.cash,money)),field('Resultado realizado',format(p.realized,money)),field('Operações encerradas',p.closed??'—'),field('Posição virtual',p.position?.pair||'Nenhuma'),field('Última operação',p.last?p.last.side+' · '+p.last.pair+' · '+format(p.last.price,money):'Nenhuma'),field('Pares consultados',(p.checked||[]).map(s=>s.split('-')[0]).join(', ')||'—'),field('Última leitura',p.updated?clock.format(p.updated*1000):'—'));
   }catch{el('paperStatus').textContent='Simulação sem atualização';}
 }
+let accessToken='';
+function lockResults(){
+  accessToken='';
+  el('realData').replaceChildren();
+  el('hide').hidden=true;
+  el('access').hidden=false;
+  el('privacy').textContent='Use a senha exclusiva do painel.';
+}
+el('hide').onclick=lockResults;
+window.addEventListener('pagehide',lockResults);
+el('access').onsubmit=event=>{
+  event.preventDefault();
+  accessToken=btoa(String.fromCharCode(...new TextEncoder().encode(el('pass').value)));
+  el('pass').value='';
+  loadResults();
+};
+async function loadResults(){
+  const token=accessToken;
+  if(!token)return;
+  try{
+    const response=await fetch('/results',{headers:{Authorization:'Bearer '+token},cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const data=await response.json();
+    if(token!==accessToken)return;
+    if(!response.ok){
+      lockResults();
+      el('privacy').textContent=data.error==='locked'?'Cadastre DASHBOARD_PASSWORD no Railway com pelo menos 16 caracteres.':data.error==='denied'?'Senha inválida.':'Registros indisponíveis.';
+      return;
+    }
+    el('access').hidden=true;
+    el('hide').hidden=false;
+    const s=data.stats;
+    el('privacy').textContent=(data.halted?'Pausa diária ativa. ':'')+
+      'Acumulado do robô desde o início, sem mensalidade. '+(s?'Detalhamento desde '+clock.format(s.since*1000)+'. Taxas estimadas pelas movimentações, já descontadas.':'Detalhamento disponível a partir das novas execuções.');
+    const list=el('realData');
+    list.replaceChildren(field('Acumulado realizado',data.total==null?'Em apuração':format(data.total,money)));
+    if(s)list.append(field('Ganhos',format(s.gains,money)),field('Perdas',format(s.losses,money)),
+        field('Taxas em reais ≈',format(s.fees,money)),field('Ciclos completos',s.closed),
+        field('Taxa de acerto',s.closed?format(100*s.wins/s.closed,pct,'%'):'—'));
+  }catch{if(token===accessToken){lockResults();el('privacy').textContent='Consulta indisponível. Tente novamente.';}}
+}
+let sample=[];
+function renderTrials(){
+  const row=sample.find(item=>item.pair===el('pair').value);
+  el('trials').replaceChildren();
+  el('coverage').textContent='';
+  if(!row)return;
+  let missed=0,open=0;
+  for(const result of row.results){
+    missed+=result.missed;
+    open+=Number(result.open);
+    const line=node('tr'),label=node('td',result.strategy);
+    label.append(node('div',result.kind,'muted'));
+    line.append(label,node('td',result.closed),node('td',result.closed?Math.round(100*result.wins/result.closed)+'%':'—'),
+      node('td',result.closed?format(result.pnl,money):'—',result.pnl<0?'loss':'gain'));
+    el('trials').append(line);
+  }
+  el('coverage').textContent=row.count+' períodos desde '+clock.format(row.start*1000)+' · spread '+format(row.spread,pct,'%')+' · '+missed+' entradas limitadas sem execução · '+open+' posições em aberto nos cenários.';
+}
+el('pair').onchange=renderTrials;
+async function research(){
+  try{
+    const response=await fetch('/research',{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const d=await response.json();
+    const selected=el('pair').value;
+    sample=d.rows;
+    el('pair').replaceChildren(...sample.map(r=>new Option(r.pair,r.pair)));
+    if(sample.some(r=>r.pair===selected))el('pair').value=selected;
+    el('when').textContent=d.state+(d.updated?' · '+clock.format(d.updated*1000)+' · '+sample.length+' pares elegíveis':'')+(d.errors?.length?' · falhas em '+d.errors.join(', '):'');
+    renderTrials();
+  }catch{el('when').textContent='Comparação sem atualização.';}
+}
+research();
+setInterval(()=>{if(!document.hidden){research();loadResults();}},30000);
 paper();setInterval(()=>{if(!document.hidden)paper()},30000);
-el('refresh').addEventListener('click',()=>{update();paper()});
+el('refresh').addEventListener('click',()=>{update();paper();research();loadResults()});
 update();setInterval(()=>{if(!document.hidden)update()},30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)update()});
 </script>
