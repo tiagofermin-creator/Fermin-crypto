@@ -23,8 +23,19 @@ BUDGET = float(BUY_LIMIT)
 state = {"status": "STARTING"}
 
 
+_locks = {name:threading.Lock() for name in ("orderbook","candles","symbols")}
+_next = {name:0 for name in _locks}
+
+
 def market(path, **params):
-    response = requests.get(f"{BASE}/{path}", params=params, timeout=15)
+    resource = path.split("/")[-1]
+    with _locks[resource]:
+        time.sleep(max(0, _next[resource]-time.monotonic()))
+        _next[resource] = time.monotonic()+1.1
+    response = requests.get(f"{BASE}/{path}", params=params, timeout=12)
+    if response.status_code == 429:
+        time.sleep(min(30, max(3, int(response.headers.get("Retry-After","5")))))
+        response = requests.get(f"{BASE}/{path}", params=params, timeout=12)
     response.raise_for_status()
     return response.json()
 
