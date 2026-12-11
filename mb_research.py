@@ -114,7 +114,9 @@ def scan(market):
             print("HIST_SIM", pair, "spread_pct", round(spread*100, 3),
                   "closed/net", [(r["closed"], round(r["pnl"], 3)) for r in results], flush=True)
             rows.append(dict(pair=pair, spread=round(spread*100, 4), start=history[0][0],
-                             count=len(history), results=results))
+                             count=len(history), results=results, ask=ask, bid=bid,
+                             previous=history[-2][4], last=history[-1][4],
+                             continuous=(history[-2][0] == end-2*STEP and history[-1][0] == end-STEP)))
         except (OSError, ValueError, TypeError, IndexError, KeyError, ArithmeticError):
             errors.append(pair)
     return dict(state="Concluído" if rows else "Sem amostra elegível", rows=rows,
