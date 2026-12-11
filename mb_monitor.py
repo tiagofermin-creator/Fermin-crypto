@@ -1,11 +1,10 @@
-"""Monitor público BTC-BRL do Mercado Bitcoin, sem autenticação ou ordens."""
+"""Monitor público dos pares em reais do Mercado Bitcoin, sem autenticação ou ordens."""
 import base64
 import hmac
 import json
 import sqlite3
 from contextlib import closing
 from decimal import Decimal
-import math
 import os
 import threading
 import time
@@ -13,16 +12,14 @@ import time
 import requests
 import mb_paper
 import mb_research
-from mb_execution import BUY_LIMIT, CAPITAL
+from mb_execution import BUY_LIMIT, CAPITAL, PAIRS
 from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 BASE = "https://api.mercadobitcoin.net/api/v4"
-PAIRS = ("BTC-BRL", "ETH-BRL", "LTC-BRL")
+
 BUDGET = float(BUY_LIMIT)
-TAKER = 0.007
-TARGET = 1.03
-PERIODS = 20
+
 state = {"status": "STARTING"}
 
 
@@ -32,124 +29,50 @@ def market(path, **params):
     return response.json()
 
 
-def consecutive_closes(candles, boundary):
-    rows = zip(candles["t"], candles["c"]) if isinstance(candles, dict) else (
-        (bar["t"], bar["c"]) for bar in candles
-    )
-    minutes = {}
-    for timestamp, value in rows:
-        stamp, price = int(timestamp), float(value)
-        if stamp % 60 == 0 and math.isfinite(price) and price > 0 and stamp < boundary:
-            minutes[stamp] = price
-    closes = []
-    for distance in range(1, PERIODS + 1):
-        start = boundary - 300 * distance
-        observed = [minutes[t] for t in range(start, start + 300, 60) if t in minutes]
-        if not observed:
-            break
-        closes.append(observed[-1])
-    return list(reversed(closes))
-
-
-def pair_snapshot(pair, now, ticker, rules):
-    boundary = now // 300 * 300
-    data = market("candles", symbol=pair, resolution="1m", to=boundary-1, countback=500)
-    closes = consecutive_closes(data, boundary)
-    index = rules["symbol"].index(pair)
-    result = dict(status="WAITING_FOR_HISTORY", pair=pair, last_brl=ticker["last"],
-                  quote_timestamp=ticker["date"], min_brl=rules["min-cost"][index],
-                  min_quantity=rules["min-volume"][index], consecutive_5m=len(closes),
-                  required_5m=PERIODS, window_end_utc=boundary, signal=None)
-    if len(closes) == PERIODS:
-        fast = sum(closes[-5:]) / 5
-        slow = sum(closes[-20:]) / 20
-        momentum = closes[-1] / closes[-4] - 1
-        result.update(status="READY", trend=fast/slow-1, momentum=momentum,
-                      signal="BUY_CANDIDATE" if fast > slow and 0.002 < momentum < 0.02 else "NO_SIGNAL")
-    return result
-
-
-def order_costs(book, min_brl, min_qty, budget=BUDGET):
-    asks = sorted((float(p), float(q)) for p, q in book["asks"] if float(p)>0 and float(q)>0)
-    bids = sorted(((float(p), float(q)) for p, q in book["bids"] if float(p)>0 and float(q)>0), reverse=True)
-    if not asks or not bids or bids[0][0] > asks[0][0]:
-        return {"status":"INVALID_BOOK"}
-    spend = budget / (1 + TAKER)
-    left, qty = spend, 0.0
-    for price, volume in asks:
-        amount = min(left, price * volume)
-        qty += amount / price
-        left -= amount
-        if left < 1e-10:
-            break
-    if left > 1e-8 or qty < min_qty or spend < min_brl:
-        return {"status":"BUY_UNAVAILABLE"}
-    remaining, proceeds = qty, 0.0
-    for price, volume in bids:
-        fill = min(remaining, volume)
-        proceeds += fill * price
-        remaining -= fill
-        if remaining < 1e-12:
-            break
-    if remaining > 1e-12 or proceeds * TARGET < min_brl:
-        return {"status":"SELL_UNAVAILABLE"}
-    after_fee = proceeds * (1 - TAKER)
-    target_net = after_fee * TARGET - budget
-    stop_net = after_fee * 0.985 - budget
-    raw = os.getenv("OTHER_COST_PER_TRADE_BRL")
-    allocated = float(raw) if raw else None
-    if allocated is not None and (not math.isfinite(allocated) or allocated < 0):
-        raise ValueError("invalid allocated cost")
-    return {"status":"ESTIMATE", "fee_each_side_pct":TAKER*100,
-            "spread_pct":100*(asks[0][0]/bids[0][0]-1),
-            "net_target_before_overhead_brl":round(target_net,6),
-            "net_stop_before_overhead_brl":round(stop_net,6),
-            "allocated_other_cost_brl":allocated,
-            "net_if_target_brl":None if allocated is None else round(target_net-allocated,6),
-            "break_even_move_pct":None if allocated is None else round(100*((budget+allocated)/after_fee-1),4)}
-
-
 def snapshot(now):
-    symbols = ",".join(PAIRS)
-    rules = market("symbols", symbols=symbols)
-    tickers = {x["pair"]:x for x in market("tickers", symbols=symbols)}
+    raw = mb_research.report
+    stamp = raw.get("updated", 0)
+    end = raw.get("end", 0)
+    if (raw["state"] not in ("Concluído", "Sem amostra elegível")
+            or not 0 <= now-stamp < 780 or not 0 <= now-end < 1680):
+        return dict(status="WAITING_FOR_DATA", markets=[], checked_at_utc=stamp,
+                    simulated_trade_brl=BUDGET)
     rows = []
-    for pair in PAIRS:
-        try:
-            row = pair_snapshot(pair, now, tickers[pair], rules)
-            book = market(pair + "/orderbook")
-            row["costs"] = order_costs(book, float(row["min_brl"]), float(row["min_quantity"]))
-        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError) as exc:
-            row = {"pair":pair,"status":"DATA_ERROR","error":type(exc).__name__}
-        rows.append(row)
-        time.sleep(1.1)
-    candidates = [r for r in rows if r.get("signal")=="BUY_CANDIDATE"
-                  and (r.get("costs",{}).get("net_if_target_brl") or 0)>0]
-    best = max(candidates, key=lambda r:r["costs"]["net_if_target_brl"], default=None)
-    # Preserve BTC monitoring fields used by existing clients.
-    result = dict(rows[0])
-    if "min_quantity" in result:
-        result["min_btc"] = result["min_quantity"]
-    result.update(markets=rows, simulated_trade_brl=BUDGET,
-                  best_conditional_candidate=best["pair"] if best else None,
-                  decision="PAPER_CANDIDATE" if best else "NO_TRADE",
-                  cost_config="SET" if os.getenv("OTHER_COST_PER_TRADE_BRL") else "OTHER_COSTS_UNKNOWN")
-    return result
+    for r in raw["rows"]:
+        if r["pair"] not in PAIRS or not r["continuous"]:
+            continue
+        threshold = r["previous"] * .98
+        signal = now-end < 880 and r["last"] <= threshold and r["ask"] <= threshold
+        rows.append(dict(pair=r["pair"], last_brl=r["last"], window_end_utc=end,
+                         change=100*(r["last"]/r["previous"]-1), previous=r["previous"],
+                         signal="BUY_CANDIDATE" if signal else "NO_SIGNAL",
+                         costs=dict(spread_pct=r["spread"])))
+    best = min((r for r in rows if r["signal"]=="BUY_CANDIDATE"),
+               key=lambda r:r["costs"]["spread_pct"], default=None)
+    return dict(status="READY", strategy="DIRECT_LIMIT", checked_at_utc=stamp,
+                markets=rows, universe=len(PAIRS), listed=raw["checked"], errors=raw["errors"],
+                best_conditional_candidate=best["pair"] if best else None,
+                decision="CANDIDATE" if best else "NO_TRADE", simulated_trade_brl=BUDGET)
+
 
 def monitor():
     global state
+    next_paper = 0
+    last = None
     while True:
-        now = int(time.time())
         try:
-            result = snapshot(now)
+            if time.monotonic() >= next_paper:
+                mb_paper.ready.set()
+                next_paper = time.monotonic()+75
+            state = snapshot(int(time.time()))
+            key = (state["status"], state["checked_at_utc"])
+            if key != last:
+                print("DIRECT_LIMIT", state["status"], len(PAIRS), state.get("listed"),
+                      len(state["markets"]), state.get("errors"), flush=True)
+                last = key
         except Exception as exc:
-            result = dict(status="DATA_ERROR", error=type(exc).__name__, signal=None)
-            if isinstance(exc, requests.HTTPError) and exc.response is not None:
-                result["http_status"] = exc.response.status_code
-        state = dict(result, checked_at_utc=now)
-        print("MB_MONITOR", state["status"], state.get("consecutive_5m"), flush=True)
-        mb_paper.ready.set()
-        time.sleep(60)
+            state = dict(status="DATA_ERROR", error=type(exc).__name__)
+        time.sleep(5)
 
 
 @app.get("/research")
@@ -217,10 +140,10 @@ def assess(snapshot, report, live, now):
     if status not in {"POSITION_OPEN", "NO_TRADE", "WAITING_FOR_NEW_SIGNAL",
                       "RECONCILED", "ORDER_PENDING", "ACCOUNT_READ_VERIFIED"}:
         issues.append("Verificar execução")
-    if now - snapshot.get("checked_at_utc", 0) > 150:
+    if now - snapshot.get("checked_at_utc", 0) > 780:
         issues.append("Leitura atrasada")
     rows = snapshot.get("markets", [])
-    if {row["pair"] for row in rows if row.get("status") != "DATA_ERROR"} != set(PAIRS):
+    if snapshot.get("status") != "READY" or snapshot.get("errors"):
         issues.append("Dados incompletos")
     if snapshot.get("simulated_trade_brl") != BUDGET or BUDGET != 15:
         issues.append("Verificar limite por compra")
@@ -229,7 +152,7 @@ def assess(snapshot, report, live, now):
 
 def validate_periodically():
     global last_check
-    time.sleep(30)
+    time.sleep(125)
     while True:
         started = time.monotonic()
         try:
