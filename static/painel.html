@@ -28,6 +28,10 @@
 <article><div class="row"><label for="pair">Par em reais</label><select id="pair" aria-label="Par do teste"></select></div>
 <p class="note">Queda direta · Compra simulada após queda de pelo menos 2% entre fechamentos de 15 minutos, se a queda persistir na abertura seguinte. Venda com ganho líquido estimado de 1% ou saída de proteção a −1,5% do preço de compra.</p>
 <p id="when" class="note">Coletando histórico…</p>
+<h3>Comparação de saídas · compra limitada</h3>
+<table><thead><tr><th>Saída</th><th>Vendas</th><th>Aberta</th><th>Líquido</th></tr></thead><tbody id="exits"></tbody></table>
+<p class="note">Mesma regra de entrada, R$ 15 por compra. A saída móvel começa após um fechamento com ganho líquido estimado de 1%. A partir do período seguinte, tenta vender se o preço recuar 1% do maior fechamento desde a ativação. A venda pode gerar perda. Só entram no resultado posições encerradas. As taxas e o spread são estimados. Simulação sem mensalidade e impostos.</p>
+<h3>Comparação das estratégias</h3>
 <table><thead><tr><th>Estratégia</th><th>Vendas</th><th>Acerto</th><th>Líquido</th></tr></thead><tbody id="trials"></tbody></table>
 <p class="note" id="coverage"></p>
 <details><summary>Como o teste funciona</summary>
@@ -152,6 +156,13 @@ function renderTrials(){
   const row=sample.find(item=>item.pair===el('pair').value);
   el('trials').replaceChildren();
   el('coverage').textContent='';
+  el('exits').replaceChildren();
+  for(const [i,r] of (row?.exits||[]).entries()){
+    const line=node('tr');
+    line.append(node('td',i===0?'Atual · 1%':r.strategy),node('td',r.closed),node('td',r.open?'Sim':'Não'),
+      node('td',r.closed?format(r.pnl,money):'—',r.pnl<0?'loss':'gain'));
+    el('exits').append(line);
+  }
   if(!row)return;
   let missed=0,open=0;
   for(const result of row.results){
