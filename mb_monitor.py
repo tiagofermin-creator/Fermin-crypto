@@ -5,6 +5,7 @@ import threading
 import time
 
 import requests
+import mb_paper
 from flask import Flask, jsonify
 
 app = Flask(__name__)
@@ -139,7 +140,13 @@ def monitor():
                 result["http_status"] = exc.response.status_code
         state = dict(result, checked_at_utc=now)
         print("MB_MONITOR", state["status"], state.get("consecutive_5m"), flush=True)
+        mb_paper.ready.set()
         time.sleep(60)
+
+
+@app.get("/paper")
+def paper():
+    return jsonify(mb_paper.public)
 
 
 @app.get("/")
@@ -160,4 +167,5 @@ if __name__ == "__main__":
     from mb_execution import run
     threading.Thread(target=run, args=(lambda: state, report_execution), daemon=True).start()
     threading.Thread(target=monitor, daemon=True).start()
+    threading.Thread(target=mb_paper.run, args=(market,), daemon=True).start()
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")), use_reloader=False)
