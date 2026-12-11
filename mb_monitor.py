@@ -153,15 +153,54 @@ def paper():
 @app.get("/")
 @app.get("/health")
 def health():
-    return jsonify(exchange="Mercado Bitcoin", mode="LIVE" if os.getenv("MB_LIVE_ENABLED") == "true" else "READ_ONLY", execution_status=execution_status, **state)
+    return jsonify(exchange="Mercado Bitcoin", mode="LIVE" if os.getenv("MB_LIVE_ENABLED") == "true" else "READ_ONLY", execution_status=execution_report[0], last_check=last_check, **state)
 
 
-execution_status = "DISABLED"
+CHECK_INTERVAL = 600
+last_check = None
+execution_report = ("DISABLED", 0)
 
 
 def report_execution(value):
-    global execution_status
-    execution_status = value
+    global execution_report
+    execution_report = (value, int(time.time()))
+
+
+def assess(snapshot, report, live, now):
+    status, reported_at = report
+    issues = []
+    if not live:
+        issues.append("Modo real inativo")
+    if now - reported_at > 90:
+        issues.append("Execução sem atualização")
+    if status not in {"POSITION_OPEN", "NO_TRADE", "WAITING_FOR_NEW_SIGNAL",
+                      "RECONCILED", "ORDER_PENDING", "ACCOUNT_READ_VERIFIED"}:
+        issues.append("Verificar execução")
+    if now - snapshot.get("checked_at_utc", 0) > 150:
+        issues.append("Leitura atrasada")
+    rows = snapshot.get("markets", [])
+    if {row["pair"] for row in rows if row.get("status") != "DATA_ERROR"} != set(PAIRS):
+        issues.append("Dados incompletos")
+    if snapshot.get("simulated_trade_brl") != BUDGET or BUDGET != 15:
+        issues.append("Verificar limite por compra")
+    return dict(at=now, execution=status, issues=issues)
+
+
+def validate_periodically():
+    global last_check
+    time.sleep(30)
+    while True:
+        started = time.monotonic()
+        try:
+            check = assess(state, execution_report, os.getenv("MB_LIVE_ENABLED") == "true",
+                           int(time.time()))
+            if (last_check and check["execution"] == last_check["execution"] == "ORDER_PENDING"):
+                check["issues"].append("Ordem pendente em duas leituras")
+            last_check = check
+            print("BOT_CHECK", check, flush=True)
+        except Exception as exc:
+            print("BOT_CHECK_FAILED", type(exc).__name__, flush=True)
+        time.sleep(max(1, CHECK_INTERVAL - (time.monotonic() - started)))
 
 
 if __name__ == "__main__":
@@ -169,4 +208,5 @@ if __name__ == "__main__":
     threading.Thread(target=run, args=(lambda: state, report_execution), daemon=True).start()
     threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=mb_paper.run, args=(market,), daemon=True).start()
+    threading.Thread(target=validate_periodically, daemon=True).start()
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")), use_reloader=False)
