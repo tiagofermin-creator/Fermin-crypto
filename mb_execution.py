@@ -14,6 +14,8 @@ BASE = "https://api.mercadobitcoin.net/api/v4"
 PAIRS = {"BTC-BRL", "ETH-BRL", "LTC-BRL"}
 CENT = D(".01")
 FEE = D(".007")
+BUY_LIMIT = D("15.00")
+CAPITAL = D("20.00")
 
 
 class Review(Exception):
@@ -108,7 +110,7 @@ def reconcile(db, s, api):
                 and abs(cash_move-gross) <= gross*D(".01")+CENT):
             raise Review("CHECK_FILL_AND_BALANCES")
         if direction == 1:
-            if cash_move > D(5) or cash_move > D(s["cash"]) or s["position"]:
+            if cash_move > BUY_LIMIT or cash_move > D(s["cash"]) or s["position"]:
                 raise Review("CHECK_BUY_BUDGET")
             s["position"] = dict(symbol=p["symbol"], qty=str(qty_move),
                                  entry=str(gross/filled))
@@ -129,8 +131,8 @@ def reconcile(db, s, api):
 def cycle(db, api, snapshot, now):
     api.connect()
     row = db.execute("SELECT state FROM ledger WHERE id=1").fetchone()
-    s = json.loads(row[0]) if row else dict(account=api.account,cash="20",position=None,
-            pending=None,day=None,opening="20",halted=False,last_window=None)
+    s = json.loads(row[0]) if row else dict(account=api.account,cash=str(CAPITAL),position=None,
+            pending=None,day=None,opening=str(CAPITAL),halted=False,last_window=None)
     if s["account"] != api.account:
         raise Review("ACCOUNT_CHANGED")
     if s["pending"]:
@@ -179,7 +181,7 @@ def cycle(db, api, snapshot, now):
     if not overhead.is_finite() or overhead < 0 or D(str(item["costs"]["net_if_target_brl"])) <= 0:
         return "NO_TRADE"
     balances = api.balances()
-    budget = min(D(5), equity/4, cash-overhead, balances["BRL"][0])
+    budget = min(BUY_LIMIT, min(CAPITAL, cash) - overhead, balances["BRL"][0])
     amount = (budget/(1+FEE)).quantize(CENT, rounding=ROUND_DOWN)
     if amount < D(item["min_brl"]) or amount <= 0:
         return "BELOW_MINIMUM"
