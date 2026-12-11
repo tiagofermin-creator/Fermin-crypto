@@ -30,7 +30,9 @@
 <p id="when" class="note">Coletando histórico…</p>
 <h3>Comparação de saídas · compra limitada</h3>
 <table><thead><tr><th>Saída</th><th>Vendas</th><th>Aberta</th><th>Líquido</th></tr></thead><tbody id="exits"></tbody></table>
-<p class="note">Mesma regra de entrada, R$ 15 por compra. A saída móvel começa após um fechamento com ganho líquido estimado de 1%. A partir do período seguinte, tenta vender se o preço recuar 1% do maior fechamento desde a ativação. A venda pode gerar perda. Só entram no resultado posições encerradas. As taxas e o spread são estimados. Simulação sem mensalidade e impostos.</p>
+<p class="note">R$ 15 por compra. A saída móvel começa após um fechamento com ganho líquido estimado de 1%. A partir do período seguinte, tenta vender se o preço recuar 1% do maior fechamento desde a ativação. A venda pode gerar perda. Só entram no resultado posições encerradas. As taxas e o spread são estimados. Simulação sem mensalidade e impostos.</p>
+<p class="note" id="filterInfo"></p>
+<p class="note">Queda avaliada · Exige queda de 2% em 15 minutos ainda presente na oferta estimada. Só simula a compra se voltar ao fechamento anterior puder render 1% líquido. Após atingir 1% líquido no fechamento, usa a saída móvel com piso teórico de 0,5% líquido. Uma queda abrupta pode resultar em perda.</p>
 <h3>Comparação das estratégias</h3>
 <table><thead><tr><th>Estratégia</th><th>Vendas</th><th>Acerto</th><th>Líquido</th></tr></thead><tbody id="trials"></tbody></table>
 <p class="note" id="coverage"></p>
@@ -157,6 +159,8 @@ function renderTrials(){
   el('trials').replaceChildren();
   el('coverage').textContent='';
   el('exits').replaceChildren();
+  const filtered=row?.exits?.find(r=>r.strategy==='Queda avaliada');
+  el('filterInfo').textContent=filtered?'Queda avaliada · '+filtered.rejected+' sinais descartados antes da compra · '+filtered.missed+' compras limitadas sem execução.':'';
   for(const [i,r] of (row?.exits||[]).entries()){
     const line=node('tr');
     line.append(node('td',i===0?'Atual · 1%':r.strategy),node('td',r.closed),node('td',r.open?'Sim':'Não'),
