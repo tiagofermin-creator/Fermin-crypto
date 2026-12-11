@@ -60,12 +60,12 @@ def pair_snapshot(pair, now, ticker, rules):
     return result
 
 
-def order_costs(book, min_brl, min_qty):
+def order_costs(book, min_brl, min_qty, budget=BUDGET):
     asks = sorted((float(p), float(q)) for p, q in book["asks"] if float(p)>0 and float(q)>0)
     bids = sorted(((float(p), float(q)) for p, q in book["bids"] if float(p)>0 and float(q)>0), reverse=True)
     if not asks or not bids or bids[0][0] > asks[0][0]:
         return {"status":"INVALID_BOOK"}
-    spend = BUDGET / (1 + TAKER)
+    spend = budget / (1 + TAKER)
     left, qty = spend, 0.0
     for price, volume in asks:
         amount = min(left, price * volume)
@@ -85,8 +85,8 @@ def order_costs(book, min_brl, min_qty):
     if remaining > 1e-12 or proceeds * TARGET < min_brl:
         return {"status":"SELL_UNAVAILABLE"}
     after_fee = proceeds * (1 - TAKER)
-    target_net = after_fee * TARGET - BUDGET
-    stop_net = after_fee * 0.985 - BUDGET
+    target_net = after_fee * TARGET - budget
+    stop_net = after_fee * 0.985 - budget
     raw = os.getenv("OTHER_COST_PER_TRADE_BRL")
     allocated = float(raw) if raw else None
     if allocated is not None and (not math.isfinite(allocated) or allocated < 0):
@@ -97,7 +97,7 @@ def order_costs(book, min_brl, min_qty):
             "net_stop_before_overhead_brl":round(stop_net,6),
             "allocated_other_cost_brl":allocated,
             "net_if_target_brl":None if allocated is None else round(target_net-allocated,6),
-            "break_even_move_pct":None if allocated is None else round(100*((BUDGET+allocated)/after_fee-1),4)}
+            "break_even_move_pct":None if allocated is None else round(100*((budget+allocated)/after_fee-1),4)}
 
 
 def snapshot(now):
@@ -145,9 +145,19 @@ def monitor():
 @app.get("/")
 @app.get("/health")
 def health():
-    return jsonify(exchange="Mercado Bitcoin", mode="READ_ONLY", **state)
+    return jsonify(exchange="Mercado Bitcoin", mode="LIVE" if os.getenv("MB_LIVE_ENABLED") == "true" else "READ_ONLY", execution_status=execution_status, **state)
+
+
+execution_status = "DISABLED"
+
+
+def report_execution(value):
+    global execution_status
+    execution_status = value
 
 
 if __name__ == "__main__":
+    from mb_execution import run
+    threading.Thread(target=run, args=(lambda: state, report_execution), daemon=True).start()
     threading.Thread(target=monitor, daemon=True).start()
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")), use_reloader=False)
