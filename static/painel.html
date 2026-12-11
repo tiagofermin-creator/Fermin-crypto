@@ -26,6 +26,7 @@
 <p class="note">Líquido no alvo é uma estimativa para uma alta de 3%, considerando taxas, spread e custos configurados. Veja os fechamentos na seção privada.</p>
 <section><h2>Comparativo histórico · simulação</h2>
 <article><div class="row"><label for="pair">Par em reais</label><select id="pair" aria-label="Par do teste"></select></div>
+<p class="note">Queda direta · Compra simulada após queda de pelo menos 2% entre fechamentos de 15 minutos, se a queda persistir na abertura seguinte. Venda com ganho líquido estimado de 1% ou saída de proteção a −1,5% do preço de compra.</p>
 <p id="when" class="note">Coletando histórico…</p>
 <table><thead><tr><th>Estratégia</th><th>Vendas</th><th>Acerto</th><th>Líquido</th></tr></thead><tbody id="trials"></tbody></table>
 <p class="note" id="coverage"></p>
@@ -33,7 +34,7 @@
 <p>Nova coleta a cada 10 minutos. Até 7 dias, em períodos de 15 minutos. Cada cenário usa R$ 15 por entrada e uma posição por vez. A coleta procura até 48 pares com spread atual de até 1%, volume suficiente no melhor preço e ao menos 96 períodos.</p>
 <p>Queda exige fechamento em alta pelo menos 2% abaixo da média dos quatro últimos fechamentos. Rompimento exige fechamento acima das três máximas anteriores.</p>
 <p>Compra a mercado na próxima abertura ou limitada abaixo do último fechamento por um período, simulada se o preço atravessar o limite após abrir acima dele. A fila real pode impedir a execução. Taxas estimadas de 0,30% na entrada limitada e 0,70% nas demais ordens.</p>
-<p>Impulso usa a mesma entrada de Rompimento com alvo de 5%. Queda e Rompimento usam alvo de 3%. A saída por queda é de 1,5% nos três testes. O teste prioriza a perda se ambos ocorrerem no mesmo período. Usa o spread atual como aproximação, pode ter lacunas e exclui posições em aberto e mensalidade. Cada cenário é independente.</p></details>
+<p>Impulso usa a mesma entrada de Rompimento com alvo de 5%. Queda e Rompimento usam alvo de 3%. A saída por queda é de 1,5% em todos os testes. O teste prioriza a perda se ambos ocorrerem no mesmo período. Usa o spread atual como aproximação, pode ter lacunas e exclui posições em aberto e mensalidade. Cada cenário é independente.</p></details>
 </article></section>
 <footer>Atualização automática a cada 30 s · <a href="/health">Diagnóstico do robô</a></footer>
 </main>
