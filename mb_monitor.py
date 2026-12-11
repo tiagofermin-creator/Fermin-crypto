@@ -6,12 +6,13 @@ import time
 
 import requests
 import mb_paper
+from mb_execution import BUY_LIMIT
 from flask import Flask, jsonify
 
 app = Flask(__name__)
 BASE = "https://api.mercadobitcoin.net/api/v4"
 PAIRS = ("BTC-BRL", "ETH-BRL", "LTC-BRL")
-BUDGET = 5.0  # 25% de uma banca simulada de R$ 20
+BUDGET = float(BUY_LIMIT)
 TAKER = 0.007
 TARGET = 1.03
 PERIODS = 20
