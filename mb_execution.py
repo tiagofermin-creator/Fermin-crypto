@@ -11,7 +11,8 @@ from pathlib import Path
 import requests
 
 BASE = "https://api.mercadobitcoin.net/api/v4"
-PAIRS = {"BTC-BRL", "ETH-BRL", "LTC-BRL"}
+from mb_research import PAIRS as ASSETS
+PAIRS = frozenset(asset+"-BRL" for asset in ASSETS)
 CENT = D(".01")
 FEE = D(".007")
 BUY_LIMIT = D("15.00")
@@ -35,6 +36,8 @@ class Client:
             self.token = None
         if not 200 <= response.status_code < 300:
             raise Review("MB_HTTP_" + str(response.status_code))
+        if method == "DELETE":
+            return None  # Only a subsequent GET can confirm cancellation.
         return response.json(parse_float=D)
 
     def connect(self):
@@ -67,19 +70,22 @@ def save(db, s):
         db.execute("INSERT OR REPLACE INTO ledger VALUES(1,?)", (json.dumps(s),))
 
 
-def submit(db, s, api, symbol, side, balances, amount, overhead):
+def submit(db, s, api, symbol, side, balances, amount, overhead, price, expiry):
+    if symbol not in PAIRS or side not in ("buy", "sell") or not (price > 0 and amount > 0):
+        raise Review("INVALID_LIMIT")
+    if s.get("pending") or D(str(float(price))) != price:
+        raise Review("CHECK_LIMIT")
+    if side == "buy" and (s["position"] or amount*price*(1+FEE) > BUY_LIMIT):
+        raise Review("CHECK_BUY_BUDGET")
     client_id = str(uuid.uuid4())
     asset = symbol.split("-")[0]
     s["pending"] = dict(symbol=symbol, side=side, client_id=client_id,
                         before_cash=str(balances["BRL"][1]),
                         before_qty=str(balances.get(asset,(0,0))[1]), amount=str(amount),
-                        overhead=str(overhead))
+                        overhead=str(overhead), expiry=expiry, price=str(price))
     save(db, s)
-    body = {"externalId": client_id, "type": "market", "side": side}
-    if side == "buy":
-        body["cost"] = float(amount)
-    else:
-        body["qty"] = format(amount, "f")
+    body = {"externalId": client_id, "type": "post-only" if side == "buy" else "limit",
+            "side": side, "qty": format(amount, "f"), "limitPrice": float(price)}
     response = api.call("POST", f"/accounts/{api.account}/{symbol}/orders", body)
     s["pending"]["id"] = response["orderId"]
     save(db, s)
@@ -94,8 +100,19 @@ def reconcile(db, s, api):
     if order["externalId"] != p["client_id"] or order["side"] != p["side"]:
         raise Review("ORDER_ID_MISMATCH")
     if order["status"] not in ("filled", "cancelled"):
+        if "expiry" in p and (time.time() >= p["expiry"] or D(order["filledQty"]) > 0):
+            if time.time() >= p.get("cancel_after", 0):
+                p["cancel_after"] = time.time()+20
+                save(db,s)
+                api.call("DELETE", path)
         return "ORDER_PENDING"
     filled = D(order["filledQty"])
+    if filled and "price" in p:
+        average = D(str(order["avgPrice"]))
+        if (filled > D(p["amount"]) or
+                (p["side"] == "buy" and average > D(p["price"])) or
+                (p["side"] == "sell" and average < D(p["price"]))):
+            raise Review("CHECK_LIMIT_FILL")
     if filled:
         balances = api.balances()
         base = p["symbol"].split("-")[0]
@@ -154,12 +171,15 @@ def cycle(db, api, snapshot, now):
     if s["pending"]:
         return reconcile(db,s,api)
     pos = s["position"]
-    if not pos and (now - snapshot.get("checked_at_utc",0) > 90 or not snapshot.get("markets")):
+    if not pos and (snapshot.get("strategy") != "DIRECT_LIMIT"
+                    or not 0 <= now - snapshot.get("checked_at_utc",0) < 780):
         return "WAITING_FOR_DATA"
     market = {r["pair"]:r for r in snapshot.get("markets",[])}
     cash = D(s["cash"])
     bid = D(0)
     if pos:
+        if pos["symbol"] not in PAIRS:
+            raise Review("CHECK_SYMBOL")
         book = api.call("GET", f"/{pos['symbol']}/orderbook")
         bid = max(D(p) for p,q in book["bids"] if D(q)>0)
     equity = cash + (D(pos["qty"])*bid*(1-FEE) if pos else 0)
@@ -170,46 +190,81 @@ def cycle(db, api, snapshot, now):
         s["halted"] = True
     save(db,s)
     if pos:
-        entry = D(pos["entry"])
-        if pos.get("exiting") or s["halted"] or bid >= entry*D("1.03") or bid <= entry*D(".985"):
-            qty = D(pos["qty"])
-            info = market.get(pos["symbol"], {})
-            if "min_quantity" not in info or "min_brl" not in info:
-                rules = api.call("GET", "/symbols?symbols="+pos["symbol"])
-                idx = rules["symbol"].index(pos["symbol"])
-                info = {"min_quantity":rules["min-volume"][idx],"min_brl":rules["min-cost"][idx]}
-            if qty < D(info["min_quantity"]) or qty*bid < D(info["min_brl"]):
-                return "RESIDUAL_REVIEW"
-            balances = api.balances()
-            if balances[pos["symbol"].split("-")[0]][0] < qty:
-                raise Review("CHECK_AVAILABLE_ASSET")
-            submit(db,s,api,pos["symbol"],"sell",balances,qty,0)
-            return "ORDER_PENDING"
-        return "POSITION_OPEN"
+        entry, qty = D(pos["entry"]), D(pos["qty"])
+        if "basis" not in pos:
+            raise Review("CHECK_COST_BASIS")
+        proceeds = D(pos.get("proceeds", "0"))
+        target = D(pos["basis"])*D("1.01")
+        stop = s["halted"] or bid <= entry*D(".985") or pos.get("stopping")
+        if not stop and proceeds + bid*qty*(1-FEE) < target:
+            return "POSITION_OPEN"
+        symbol = pos["symbol"]
+        rule = constraints(api, symbol)
+        amount = floor_step(qty, rule["round-lot"])
+        if not valid(rule, amount, bid):
+            return "RESIDUAL_REVIEW"
+        if not stop and proceeds + bid*amount*(1-FEE) < target:
+            return "POSITION_OPEN"
+        balances = api.balances()
+        if balances[symbol.split("-")[0]][0] < amount:
+            raise Review("CHECK_AVAILABLE_ASSET")
+        pos["stopping"] = bool(stop)
+        submit(db,s,api,symbol,"sell",balances,amount,0,bid,now+20)
+        return "ORDER_PENDING"
     symbol = snapshot.get("best_conditional_candidate")
     if s["halted"] or symbol not in PAIRS:
         return "NO_TRADE"
     item = market[symbol]
     window = item["window_end_utc"]
-    if s["last_window"] == window or now-window >= 300:
+    if s["last_window"] == window or not 0 <= now-window < 880:
         return "WAITING_FOR_NEW_SIGNAL"
     overhead = D(os.environ["OTHER_COST_PER_TRADE_BRL"])
-    if not overhead.is_finite() or overhead < 0 or D(str(item["costs"]["net_if_target_brl"])) <= 0:
+    if not overhead.is_finite() or overhead < 0:
         return "NO_TRADE"
     balances = api.balances()
     budget = min(BUY_LIMIT, min(CAPITAL, cash) - overhead, balances["BRL"][0])
-    amount = (budget/(1+FEE)).quantize(CENT, rounding=ROUND_DOWN)
-    if amount < D(item["min_brl"]) or amount <= 0:
-        return "BELOW_MINIMUM"
-    # Recheck actual budget, live book, min quantity and net scenario just before entry.
-    from mb_monitor import order_costs
-    estimate = order_costs(api.call("GET",f"/{symbol}/orderbook"),float(item["min_brl"]),
-                           float(item["min_quantity"]),budget=float(amount*(1+FEE)))
-    if (estimate.get("net_if_target_brl") or 0)<=0:
+    rule = constraints(api, symbol)
+    book = api.call("GET", f"/{symbol}/orderbook")
+    ask, supply = min((D(p), D(q)) for p,q in book["asks"] if D(q)>0)
+    bid, demand = max((D(p), D(q)) for p,q in book["bids"] if D(q)>0)
+    last = D(str(item["last_brl"]))
+    threshold = D(str(item["previous"]))*D(".98")
+    if not (0 < bid < ask <= bid*D("1.01") and max(ask,last) <= threshold):
         return "NO_TRADE"
+    price = floor_step(min(bid,last), rule["minmovement"])
+    if price <= 0 or price < bid*D(".985"):
+        return "NO_TRADE"
+    qty = floor_step(budget/(1+FEE)/price, rule["round-lot"])
+    if (not valid(rule,qty,price) or qty > min(supply,demand)
+            or qty*price*D(".985") < rule["min-cost"]):
+        return "BELOW_MINIMUM"
+    if not 0 <= time.time()-window < 880:
+        return "WAITING_FOR_NEW_SIGNAL"
     s["last_window"] = window
-    submit(db,s,api,symbol,"buy",balances,amount,overhead)
+    submit(db,s,api,symbol,"buy",balances,qty,overhead,price,window+900)
     return "ORDER_PENDING"
+
+
+def constraints(api, symbol):
+    if symbol not in PAIRS:
+        raise Review("CHECK_SYMBOL")
+    data = api.call("GET", "/symbols?symbols="+symbol)
+    i = data["symbol"].index(symbol)
+    if data["exchange-traded"][i] is not True:
+        raise Review("NOT_TRADABLE")
+    return {k:D(str(data[k][i])) for k in ("min-cost","max-cost","min-volume","max-volume",
+                                          "round-lot","minmovement","min-price","max-price")}
+
+
+def floor_step(value, step):
+    return (value/step).to_integral_value(rounding=ROUND_DOWN)*step
+
+
+def valid(rule, qty, price):
+    return (qty > 0 and price > 0 and rule["min-volume"] <= qty <= rule["max-volume"]
+            and rule["min-price"] <= price <= rule["max-price"]
+            and rule["min-cost"] <= qty*price <= rule["max-cost"]
+            and price % rule["minmovement"] == 0 and qty % rule["round-lot"] == 0)
 
 
 def run(get_snapshot, report):
@@ -233,9 +288,14 @@ def run(get_snapshot, report):
     with (path/"mb-live.lock").open("a") as lock, sqlite3.connect(path/"mb-live.sqlite") as db:
         fcntl.flock(lock,fcntl.LOCK_EX)
         db.execute("CREATE TABLE IF NOT EXISTS ledger (id INTEGER PRIMARY KEY,state TEXT NOT NULL)")
+        previous = None
         while True:
             try:
-                report(cycle(db,api,get_snapshot(),int(time.time())))
+                status = cycle(db,api,get_snapshot(),int(time.time()))
+                if status != previous:
+                    print("LIMIT_ENGINE",status,flush=True)
+                    previous = status
+                report(status)
             except Exception as exc:
                 report(str(exc) if isinstance(exc,Review) else type(exc).__name__)
             time.sleep(8)
