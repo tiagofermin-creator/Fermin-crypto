@@ -1,4 +1,10 @@
 """Monitor público BTC-BRL do Mercado Bitcoin, sem autenticação ou ordens."""
+import base64
+import hmac
+import json
+import sqlite3
+from contextlib import closing
+from decimal import Decimal
 import math
 import os
 import threading
@@ -6,8 +12,9 @@ import time
 
 import requests
 import mb_paper
-from mb_execution import BUY_LIMIT
-from flask import Flask, jsonify
+import mb_research
+from mb_execution import BUY_LIMIT, CAPITAL
+from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 BASE = "https://api.mercadobitcoin.net/api/v4"
@@ -145,6 +152,40 @@ def monitor():
         time.sleep(60)
 
 
+@app.get("/research")
+def research():
+    return jsonify(mb_research.report)
+
+
+@app.get("/results")
+def results():
+    headers = {"Cache-Control": "private, no-store", "Vary": "Authorization"}
+    password = os.getenv("DASHBOARD_PASSWORD", "")
+    if len(password) < 16:
+        return jsonify(error="locked"), 503, headers
+    supplied = request.headers.get("Authorization", "").encode()
+    if not hmac.compare_digest(supplied, b"Bearer " + base64.b64encode(password.encode())):
+        return jsonify(error="denied"), 401, headers
+    try:
+        with closing(sqlite3.connect("file:/data/mb-live.sqlite?mode=ro", uri=True, timeout=1)) as db:
+            row = db.execute("SELECT state FROM ledger WHERE id=1").fetchone()
+        if not row:
+            return jsonify(error="empty"), 503, headers
+        ledger = json.loads(row[0])
+        position = ledger["position"]
+        total = Decimal(ledger["cash"]) - CAPITAL
+        if position and "basis" in position:
+            total += Decimal(position["basis"]) - Decimal(position["proceeds"])
+        elif position:
+            total = None
+        if ledger["pending"]:
+            total = None
+        return jsonify(total=str(total) if total is not None else None,
+                       stats=ledger.get("stats"), halted=ledger["halted"]), 200, headers
+    except (sqlite3.Error, ValueError, KeyError, ArithmeticError):
+        return jsonify(error="unavailable"), 503, headers
+
+
 @app.get("/paper")
 def paper():
     return jsonify(mb_paper.public)
@@ -209,4 +250,5 @@ if __name__ == "__main__":
     threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=mb_paper.run, args=(market,), daemon=True).start()
     threading.Thread(target=validate_periodically, daemon=True).start()
+    threading.Thread(target=mb_research.run, args=(market,), daemon=True).start()
     app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8080")), use_reloader=False)
