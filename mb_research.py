@@ -36,9 +36,11 @@ def replay(history, spread, strategy, maker):
     pnl = 0.0
     wins = closed = missed = 0
     fee = MAKER if maker else TAKER
-    direct = strategy == "Queda direta"
+    trailing = strategy == "Saída móvel"
+    direct = strategy in ("Queda direta", "Alvo 3% líquido", "Saída móvel")
+    stop = None
     if direct:
-        target = 1.01 * (1 + fee) / ((1 - spread/2) * (1 - TAKER))
+        target = (1.03 if strategy == "Alvo 3% líquido" else 1.01) * (1 + fee) / ((1 - spread/2) * (1 - TAKER))
     lookback = 2 if direct else 4
     for i in range(lookback, len(history)):
         t, opening, high, low, close = history[i]
@@ -66,9 +68,15 @@ def replay(history, spread, strategy, maker):
                 just_filled = True
             else:
                 entry = opening * (1 + spread/2)
+            stop = entry * 0.985
         # Stop first on ambiguous bars. A high may precede a limit fill.
-        if low <= entry * 0.985:
-            exit_price = min(opening, entry * 0.985)
+        if low <= stop:
+            exit_price = min(opening, stop)
+        elif trailing:
+            # A new stop can only be used on the next bar.
+            if close >= entry * target:
+                stop = max(stop, close * .99)
+            continue
         elif not just_filled and high >= entry * target:
             exit_price = entry * target
         else:
@@ -119,10 +127,14 @@ def scan(market):
                 continue
             results = [replay(history, spread, rule, maker)
                        for rule in ("Queda direta", "Queda", "Rompimento", "Impulso") for maker in (True, False)]
+            exits = [results[0]] + [replay(history, spread, rule, True)
+                                  for rule in ("Alvo 3% líquido", "Saída móvel")]
+            print("EXIT_SIM", pair, "closed/net/open",
+                  [(r["closed"], round(r["pnl"], 4), r["open"]) for r in exits], flush=True)
             print("HIST_SIM", pair, "spread_pct", round(spread*100, 3),
                   "closed/net", [(r["closed"], round(r["pnl"], 3)) for r in results], flush=True)
             rows.append(dict(pair=pair, spread=round(spread*100, 4), start=history[0][0],
-                             count=len(history), results=results, ask=ask, bid=bid,
+                             count=len(history), results=results, exits=exits, ask=ask, bid=bid,
                              previous=history[-2][4], last=history[-1][4],
                              continuous=(history[-2][0] == end-2*STEP and history[-1][0] == end-STEP)))
         except (OSError, ValueError, TypeError, IndexError, KeyError, ArithmeticError) as exc:
