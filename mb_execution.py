@@ -38,8 +38,13 @@ class Client:
     def connect(self):
         if self.token and self.account:
             return
-        self.token = self.call("POST", "/authorize", {"login": os.environ["MB_API_ID"],
-                               "password": os.environ["MB_API_SECRET"]})["access_token"]
+        response = requests.post(BASE + "/oauth2/token", data={
+            "grant_type": "client_credentials", "scope": "global",
+            "client_id": os.environ["MB_API_ID"], "client_secret": os.environ["MB_API_SECRET"],
+        }, timeout=10, allow_redirects=False)
+        if response.status_code != 200:
+            raise Review("MB_TOKEN_HTTP_" + str(response.status_code))
+        self.token = response.json()["access_token"]
         accounts = self.call("GET", "/accounts")
         selected = os.getenv("MB_ACCOUNT_ID")
         ids = [row["id"] for row in accounts]
