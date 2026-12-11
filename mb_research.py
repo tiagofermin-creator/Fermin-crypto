@@ -4,7 +4,10 @@ import time
 
 from mb_paper import prices
 
-PAIRS = ("BTC", "ETH", "LTC", "XRP", "ADA", "DOGE", "SOL", "LINK", "AVAX", "BCH", "DOT", "XLM")
+PAIRS = ("BTC", "ETH", "LTC", "XRP", "ADA", "DOGE", "SOL", "LINK", "AVAX", "BCH", "DOT", "XLM",
+         "BNB", "TRX", "UNI", "AAVE", "SHIB", "PEPE", "SUI", "NEAR", "POL", "ATOM", "FIL", "ETC",
+         "ARB", "OP", "ALGO", "HBAR", "RENDER", "INJ", "APT", "ICP", "GRT", "CRV", "MKR", "LDO",
+         "BONK", "WIF", "FLOKI", "SAND", "MANA", "AXS", "CHZ", "EOS", "XTZ", "ZEC", "BAT", "COMP")
 AMOUNT = 15.0
 MAKER = 0.003
 TAKER = 0.007
@@ -27,6 +30,7 @@ def bars(data, end):
 
 
 def replay(history, spread, strategy, maker):
+    target = 1.05 if strategy == "Impulso" else 1.03
     entry = None
     pnl = 0.0
     wins = closed = missed = 0
@@ -57,8 +61,8 @@ def replay(history, spread, strategy, maker):
         # Stop first on ambiguous bars. A high may precede a limit fill.
         if low <= entry * 0.985:
             exit_price = min(opening, entry * 0.985)
-        elif not just_filled and high >= entry * 1.03:
-            exit_price = entry * 1.03
+        elif not just_filled and high >= entry * target:
+            exit_price = entry * target
         else:
             continue
         net_price = exit_price * (1 - spread/2) * (1 - TAKER)
@@ -76,18 +80,20 @@ def scan(market):
     rules = market("symbols")
     rows = []
     errors = []
+    checked = 0
     for asset in PAIRS:
         pair = asset + "-BRL"
         if pair not in rules["symbol"]:
             continue
         try:
+            checked += 1
             index = rules["symbol"].index(pair)
             minimum = float(rules["min-cost"][index])
             time.sleep(1.5)
             ask, supply, bid, demand = prices(market(pair + "/orderbook"))
             spread = ask / bid - 1
             qty = AMOUNT / (1 + TAKER) / ask
-            if (spread > 0.005 or qty > min(supply, demand)
+            if (spread > 0.01 + 1e-12 or qty > min(supply, demand)
                     or qty < float(rules["min-volume"][index]) or qty * bid * .985 < minimum):
                 continue
             time.sleep(1.5)
@@ -96,13 +102,15 @@ def scan(market):
             if len(history) < 96 or history[-1][0] < end - 2 * STEP:
                 continue
             results = [replay(history, spread, rule, maker)
-                       for rule in ("Queda", "Rompimento") for maker in (True, False)]
+                       for rule in ("Queda", "Rompimento", "Impulso") for maker in (True, False)]
+            print("HIST_SIM", pair, "spread_pct", round(spread*100, 3),
+                  "closed/net", [(r["closed"], round(r["pnl"], 3)) for r in results], flush=True)
             rows.append(dict(pair=pair, spread=round(spread*100, 4), start=history[0][0],
                              count=len(history), results=results))
         except (OSError, ValueError, TypeError, IndexError, KeyError, ArithmeticError):
             errors.append(pair)
     return dict(state="Concluído" if rows else "Sem amostra elegível", rows=rows,
-                errors=errors, end=end, updated=int(time.time()))
+                checked=checked, candidates=len(PAIRS), errors=errors, end=end, updated=int(time.time()))
 
 
 def run(market):
