@@ -30,10 +30,10 @@
 <table><thead><tr><th>Estratégia</th><th>Vendas</th><th>Acerto</th><th>Líquido</th></tr></thead><tbody id="trials"></tbody></table>
 <p class="note" id="coverage"></p>
 <details><summary>Como o teste funciona</summary>
-<p>Até 7 dias, em períodos de 15 minutos. Cada cenário usa R$ 15 por entrada e uma posição por vez. A coleta procura até 12 pares com spread atual de até 0,5%, volume suficiente no melhor preço e ao menos 96 períodos.</p>
+<p>Até 7 dias, em períodos de 15 minutos. Cada cenário usa R$ 15 por entrada e uma posição por vez. A coleta procura até 48 pares com spread atual de até 1%, volume suficiente no melhor preço e ao menos 96 períodos.</p>
 <p>Queda exige fechamento em alta pelo menos 2% abaixo da média dos quatro últimos fechamentos. Rompimento exige fechamento acima das três máximas anteriores.</p>
 <p>Compra a mercado na próxima abertura ou limitada abaixo do último fechamento por um período, simulada se o preço atravessar o limite após abrir acima dele. A fila real pode impedir a execução. Taxas estimadas de 0,30% na entrada limitada e 0,70% nas demais ordens.</p>
-<p>Alvo de alta de 3% e saída por queda de 1,5%. O teste prioriza a perda se ambos ocorrerem no mesmo período. Usa o spread atual como aproximação, pode ter lacunas e exclui posições em aberto e mensalidade. Cada cenário é independente.</p></details>
+<p>Impulso usa a mesma entrada de Rompimento com alvo de 5%. Queda e Rompimento usam alvo de 3%. A saída por queda é de 1,5% nos três testes. O teste prioriza a perda se ambos ocorrerem no mesmo período. Usa o spread atual como aproximação, pode ter lacunas e exclui posições em aberto e mensalidade. Cada cenário é independente.</p></details>
 </article></section>
 <footer>Atualização automática a cada 30 s · <a href="/health">Diagnóstico do robô</a></footer>
 </main>
@@ -164,7 +164,7 @@ function renderTrials(){
       node('td',result.closed?format(result.pnl,money):'—',result.pnl<0?'loss':'gain'));
     el('trials').append(line);
   }
-  el('coverage').textContent=row.count+' períodos desde '+clock.format(row.start*1000)+' · spread '+format(row.spread,pct,'%')+' · '+missed+' entradas limitadas sem execução · '+open+' posições em aberto nos cenários.';
+  el('coverage').textContent=row.count+' períodos desde '+clock.format(row.start*1000)+' · spread '+format(row.spread,pct,'%')+(row.spread>0.5?' (acima de 0,5%)':'')+' · '+missed+' entradas limitadas sem execução · '+open+' posições em aberto nos cenários.';
 }
 el('pair').onchange=renderTrials;
 async function research(){
@@ -175,7 +175,7 @@ async function research(){
     sample=d.rows;
     el('pair').replaceChildren(...sample.map(r=>new Option(r.pair,r.pair)));
     if(sample.some(r=>r.pair===selected))el('pair').value=selected;
-    el('when').textContent=d.state+(d.updated?' · '+clock.format(d.updated*1000)+' · '+sample.length+' pares elegíveis':'')+(d.errors?.length?' · falhas em '+d.errors.join(', '):'');
+    el('when').textContent=d.state+(d.updated?' · '+clock.format(d.updated*1000)+' · '+sample.length+' pares elegíveis'+(d.checked!=null?' de '+d.checked+' listados entre '+d.candidates+' pesquisados':''):'')+(d.errors?.length?' · falhas em '+d.errors.join(', '):'');
     renderTrials();
   }catch{el('when').textContent='Comparação sem atualização.';}
 }
