@@ -36,22 +36,29 @@ def replay(history, spread, strategy, maker):
     pnl = 0.0
     wins = closed = missed = 0
     fee = MAKER if maker else TAKER
-    for i in range(4, len(history)):
+    direct = strategy == "Queda direta"
+    if direct:
+        target = 1.01 * (1 + fee) / ((1 - spread/2) * (1 - TAKER))
+    lookback = 2 if direct else 4
+    for i in range(lookback, len(history)):
         t, opening, high, low, close = history[i]
         just_filled = False
         if entry is None:
-            if t - history[i-4][0] != 4 * STEP:
+            if t - history[i-lookback][0] != lookback * STEP:
                 continue
-            prev = history[i-4:i]
+            prev = history[i-lookback:i]
             last = prev[-1][4]
-            if strategy == "Queda":
+            if direct:
+                threshold = prev[-2][4] * 0.98
+                signal = last <= threshold and opening <= threshold
+            elif strategy == "Queda":
                 signal = last <= sum(row[4] for row in prev) / 4 * 0.98 and last > prev[-1][1]
             else:
                 signal = last > max(row[2] for row in prev[:-1])
             if not signal:
                 continue
             if maker:
-                limit = last * (1 - spread/2)
+                limit = (min(last, opening) if direct else last) * (1 - spread/2)
                 if opening <= limit or low >= limit:
                     missed += 1
                     continue
@@ -103,7 +110,7 @@ def scan(market):
             if len(history) < 96 or history[-1][0] < end - 2 * STEP:
                 continue
             results = [replay(history, spread, rule, maker)
-                       for rule in ("Queda", "Rompimento", "Impulso") for maker in (True, False)]
+                       for rule in ("Queda direta", "Queda", "Rompimento", "Impulso") for maker in (True, False)]
             print("HIST_SIM", pair, "spread_pct", round(spread*100, 3),
                   "closed/net", [(r["closed"], round(r["pnl"], 3)) for r in results], flush=True)
             rows.append(dict(pair=pair, spread=round(spread*100, 4), start=history[0][0],
