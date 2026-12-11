@@ -36,8 +36,10 @@ def replay(history, spread, strategy, maker):
     pnl = 0.0
     wins = closed = missed = 0
     fee = MAKER if maker else TAKER
-    trailing = strategy == "Saída móvel"
-    direct = strategy in ("Queda direta", "Alvo 3% líquido", "Saída móvel")
+    filtered = strategy == "Queda avaliada"
+    trailing = filtered or strategy == "Saída móvel"
+    rejected = 0
+    direct = filtered or strategy in ("Queda direta", "Alvo 3% líquido", "Saída móvel")
     stop = None
     if direct:
         target = (1.03 if strategy == "Alvo 3% líquido" else 1.01) * (1 + fee) / ((1 - spread/2) * (1 - TAKER))
@@ -61,6 +63,9 @@ def replay(history, spread, strategy, maker):
                 continue
             if maker:
                 limit = (min(last, opening) if direct else last) * (1 - spread/2)
+                if filtered and (opening*(1+spread/2) > threshold or prev[-2][4] < limit*target):
+                    rejected += 1
+                    continue
                 if opening <= limit or low >= limit:
                     missed += 1
                     continue
@@ -76,6 +81,8 @@ def replay(history, spread, strategy, maker):
             # A new stop can only be used on the next bar.
             if close >= entry * target:
                 stop = max(stop, close * .99)
+                if filtered:
+                    stop = max(stop, entry * target * 1.005 / 1.01)
             continue
         elif not just_filled and high >= entry * target:
             exit_price = entry * target
@@ -88,7 +95,7 @@ def replay(history, spread, strategy, maker):
         wins += int(result > 0)
         entry = None
     return dict(strategy=strategy, kind="Limitada" if maker else "Mercado",
-                closed=closed, wins=wins, missed=missed, pnl=round(pnl, 5), open=entry is not None)
+                closed=closed, wins=wins, missed=missed, rejected=rejected, pnl=round(pnl, 5), open=entry is not None)
 
 
 def scan(market):
@@ -128,7 +135,8 @@ def scan(market):
             results = [replay(history, spread, rule, maker)
                        for rule in ("Queda direta", "Queda", "Rompimento", "Impulso") for maker in (True, False)]
             exits = [results[0]] + [replay(history, spread, rule, True)
-                                  for rule in ("Alvo 3% líquido", "Saída móvel")]
+                                  for rule in ("Alvo 3% líquido", "Saída móvel", "Queda avaliada")]
+            print("FILTER_SIM", pair, "rejected", exits[-1]["rejected"], flush=True)
             print("EXIT_SIM", pair, "closed/net/open",
                   [(r["closed"], round(r["pnl"], 4), r["open"]) for r in exits], flush=True)
             print("HIST_SIM", pair, "spread_pct", round(spread*100, 3),
