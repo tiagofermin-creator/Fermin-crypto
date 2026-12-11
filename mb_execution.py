@@ -109,18 +109,34 @@ def reconcile(db, s, api):
                 and abs(qty_move/filled-1) <= D(".01")
                 and abs(cash_move-gross) <= gross*D(".01")+CENT):
             raise Review("CHECK_FILL_AND_BALANCES")
+        # Fee equivalents in BRL from the reconciled cash and asset movements.
+        avg = gross / filled
+        fee_brl = max(D(0), direction * (cash_move - qty_move * avg))
+        stats = s.setdefault("stats", dict(since=int(time.time()), fees="0",
+                             gains="0", losses="0", wins=0, closed=0))
+        stats["fees"] = str(D(stats["fees"]) + fee_brl)
         if direction == 1:
             if cash_move > BUY_LIMIT or cash_move > D(s["cash"]) or s["position"]:
                 raise Review("CHECK_BUY_BUDGET")
             s["position"] = dict(symbol=p["symbol"], qty=str(qty_move),
-                                 entry=str(gross/filled))
+                                 entry=str(gross/filled), basis=str(cash_move + D(p["overhead"])),
+                                 proceeds="0")
         else:
             left = D(s["position"]["qty"]) - qty_move
             if left < 0:
                 raise Review("CHECK_SELL_QUANTITY")
+            pos = s["position"]
+            pos["proceeds"] = str(D(pos.get("proceeds", "0")) + cash_move)
             if left:
                 s["position"].update(qty=str(left), exiting=True)
             else:
+                # A position opened by an older version lacks an exact cost basis.
+                if "basis" in pos:
+                    pnl = D(pos["proceeds"]) - D(pos["basis"])
+                    key = "gains" if pnl >= 0 else "losses"
+                    stats[key] = str(D(stats[key]) + pnl)
+                    stats["wins"] += int(pnl > 0)
+                    stats["closed"] += 1
                 s["position"] = None
         s["cash"] = str(D(s["cash"]) + cash_delta - (D(p["overhead"]) if direction==1 else 0))
     s["pending"] = None
