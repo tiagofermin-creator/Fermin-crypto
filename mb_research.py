@@ -88,6 +88,7 @@ def scan(market):
     rules = market("symbols")
     rows = []
     errors = []
+    unavailable = []
     checked = 0
     for asset in PAIRS:
         pair = asset + "-BRL"
@@ -96,9 +97,16 @@ def scan(market):
         try:
             checked += 1
             index = rules["symbol"].index(pair)
+            if rules["exchange-traded"][index] is not True:
+                unavailable.append(pair)
+                continue
             minimum = float(rules["min-cost"][index])
             time.sleep(1.5)
-            ask, supply, bid, demand = prices(market(pair + "/orderbook"))
+            book = market(pair + "/orderbook")
+            if not book["asks"] or not book["bids"]:
+                unavailable.append(pair)
+                continue
+            ask, supply, bid, demand = prices(book)
             spread = ask / bid - 1
             qty = AMOUNT / (1 + TAKER) / ask
             if (spread > 0.01 + 1e-12 or qty > min(supply, demand)
@@ -117,10 +125,13 @@ def scan(market):
                              count=len(history), results=results, ask=ask, bid=bid,
                              previous=history[-2][4], last=history[-1][4],
                              continuous=(history[-2][0] == end-2*STEP and history[-1][0] == end-STEP)))
-        except (OSError, ValueError, TypeError, IndexError, KeyError, ArithmeticError):
+        except (OSError, ValueError, TypeError, IndexError, KeyError, ArithmeticError) as exc:
+            print("PAIR_READ", pair, type(exc).__name__,
+                  getattr(getattr(exc, "response", None), "status_code", None), flush=True)
             errors.append(pair)
+    print("NO_MARKET", len(unavailable), unavailable, flush=True)
     return dict(state="Concluído" if rows else "Sem amostra elegível", rows=rows,
-                checked=checked, candidates=len(PAIRS), errors=errors, end=end, updated=int(time.time()))
+                checked=checked, unavailable=unavailable, candidates=len(PAIRS), errors=errors, end=end, updated=int(time.time()))
 
 
 def run(market):
