@@ -1,0 +1,118 @@
+"""Read-only historical comparison. No access to the trading client or its ledger."""
+import math
+import time
+
+from mb_paper import prices
+
+PAIRS = ("BTC", "ETH", "LTC", "XRP", "ADA", "DOGE", "SOL", "LINK", "AVAX", "BCH", "DOT", "XLM")
+AMOUNT = 15.0
+MAKER = 0.003
+TAKER = 0.007
+STEP = 900
+report = {"state": "Coletando dados", "rows": []}
+
+
+def bars(data, end):
+    keys = ("t", "o", "h", "l", "c")
+    rows = (zip(*(data[k] for k in keys)) if isinstance(data, dict)
+            else ([bar[k] for k in keys] for bar in data))
+    history = {}
+    for stamp, opening, high, low, close in rows:
+        stamp = int(stamp)
+        o, h, low, c = map(float, (opening, high, low, close))
+        if (end - 7 * 86400 <= stamp < end and stamp % STEP == 0
+                and 0 < low <= min(o, c) <= max(o, c) <= h and math.isfinite(h)):
+            history[stamp] = (stamp, o, h, low, c)
+    return sorted(history.values())
+
+
+def replay(history, spread, strategy, maker):
+    entry = None
+    pnl = 0.0
+    wins = closed = missed = 0
+    fee = MAKER if maker else TAKER
+    for i in range(4, len(history)):
+        t, opening, high, low, close = history[i]
+        just_filled = False
+        if entry is None:
+            if t - history[i-4][0] != 4 * STEP:
+                continue
+            prev = history[i-4:i]
+            last = prev[-1][4]
+            if strategy == "Queda":
+                signal = last <= sum(row[4] for row in prev) / 4 * 0.98 and last > prev[-1][1]
+            else:
+                signal = last > max(row[2] for row in prev[:-1])
+            if not signal:
+                continue
+            if maker:
+                limit = last * (1 - spread/2)
+                if opening <= limit or low >= limit:
+                    missed += 1
+                    continue
+                entry = limit
+                just_filled = True
+            else:
+                entry = opening * (1 + spread/2)
+        # Stop first on ambiguous bars. A high may precede a limit fill.
+        if low <= entry * 0.985:
+            exit_price = min(opening, entry * 0.985)
+        elif not just_filled and high >= entry * 1.03:
+            exit_price = entry * 1.03
+        else:
+            continue
+        net_price = exit_price * (1 - spread/2) * (1 - TAKER)
+        result = AMOUNT * (net_price / (entry * (1 + fee)) - 1)
+        pnl += result
+        closed += 1
+        wins += int(result > 0)
+        entry = None
+    return dict(strategy=strategy, kind="Limitada" if maker else "Mercado",
+                closed=closed, wins=wins, missed=missed, pnl=round(pnl, 5), open=entry is not None)
+
+
+def scan(market):
+    end = int(time.time()) // STEP * STEP
+    rules = market("symbols")
+    rows = []
+    errors = []
+    for asset in PAIRS:
+        pair = asset + "-BRL"
+        if pair not in rules["symbol"]:
+            continue
+        try:
+            index = rules["symbol"].index(pair)
+            minimum = float(rules["min-cost"][index])
+            time.sleep(1.5)
+            ask, supply, bid, demand = prices(market(pair + "/orderbook"))
+            spread = ask / bid - 1
+            qty = AMOUNT / (1 + TAKER) / ask
+            if (spread > 0.005 or qty > min(supply, demand)
+                    or qty < float(rules["min-volume"][index]) or qty * bid * .985 < minimum):
+                continue
+            time.sleep(1.5)
+            history = bars(market("candles", symbol=pair, resolution="15m",
+                                  to=end - 1, countback=672), end)
+            if len(history) < 96 or history[-1][0] < end - 2 * STEP:
+                continue
+            results = [replay(history, spread, rule, maker)
+                       for rule in ("Queda", "Rompimento") for maker in (True, False)]
+            rows.append(dict(pair=pair, spread=round(spread*100, 4), start=history[0][0],
+                             count=len(history), results=results))
+        except (OSError, ValueError, TypeError, IndexError, KeyError, ArithmeticError):
+            errors.append(pair)
+    return dict(state="Concluído" if rows else "Sem amostra elegível", rows=rows,
+                errors=errors, end=end, updated=int(time.time()))
+
+
+def run(market):
+    global report
+    time.sleep(18)
+    while True:
+        try:
+            report = scan(market)
+            print("RESEARCH", report["state"], len(report["rows"]), flush=True)
+        except Exception as exc:
+            report = dict(report, state="Falha na atualização")
+            print("RESEARCH_ERROR", type(exc).__name__, flush=True)
+        time.sleep(3600)
