@@ -12,6 +12,7 @@ AMOUNT = 15.0
 MAKER = 0.003
 TAKER = 0.007
 STEP = 900
+SCAN_INTERVAL = 600
 report = {"state": "Coletando dados", "rows": []}
 
 
@@ -117,10 +118,11 @@ def run(market):
     global report
     time.sleep(18)
     while True:
+        started = time.monotonic()
         try:
             report = scan(market)
             print("RESEARCH", report["state"], len(report["rows"]), flush=True)
         except Exception as exc:
             report = dict(report, state="Falha na atualização")
             print("RESEARCH_ERROR", type(exc).__name__, flush=True)
-        time.sleep(3600)
+        time.sleep(max(0, SCAN_INTERVAL - (time.monotonic() - started)))
