@@ -17,6 +17,7 @@ CENT = D(".01")
 FEE = D(".007")
 BUY_LIMIT = D("15.00")
 CAPITAL = D("20.00")
+BUYS_ENABLED = os.getenv("MB_NEW_BUYS_ENABLED", "false") == "true"
 
 
 class Review(Exception):
@@ -71,6 +72,8 @@ def save(db, s):
 
 
 def submit(db, s, api, symbol, side, balances, amount, overhead, price, expiry):
+    if side == "buy" and not BUYS_ENABLED:
+        raise Review("BUYS_PAUSED")
     if symbol not in PAIRS or side not in ("buy", "sell") or not (price > 0 and amount > 0):
         raise Review("INVALID_LIMIT")
     if s.get("pending") or D(str(float(price))) != price:
@@ -171,6 +174,8 @@ def cycle(db, api, snapshot, now):
     if s["pending"]:
         return reconcile(db,s,api)
     pos = s["position"]
+    if not pos and not BUYS_ENABLED:
+        return "BUYS_PAUSED"
     if not pos and (snapshot.get("strategy") != "DIRECT_LIMIT"
                     or not 0 <= now - snapshot.get("checked_at_utc",0) < 780):
         return "WAITING_FOR_DATA"
