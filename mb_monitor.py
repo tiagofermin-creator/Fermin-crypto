@@ -12,7 +12,7 @@ import time
 import requests
 import mb_paper
 import mb_research
-from mb_execution import BUY_LIMIT, CAPITAL, PAIRS
+from mb_execution import BUY_LIMIT, CAPITAL, PAIRS, BUYS_ENABLED
 from flask import Flask, jsonify, request
 
 app = Flask(__name__)
@@ -128,7 +128,7 @@ def paper():
 @app.get("/")
 @app.get("/health")
 def health():
-    return jsonify(exchange="Mercado Bitcoin", mode="LIVE" if os.getenv("MB_LIVE_ENABLED") == "true" else "READ_ONLY", execution_status=execution_report[0], last_check=last_check, **state)
+    return jsonify(exchange="Mercado Bitcoin", buys_enabled=BUYS_ENABLED, mode="LIVE" if os.getenv("MB_LIVE_ENABLED") == "true" else "READ_ONLY", execution_status=execution_report[0], last_check=last_check, **state)
 
 
 CHECK_INTERVAL = 600
@@ -148,7 +148,7 @@ def assess(snapshot, report, live, now):
         issues.append("Modo real inativo")
     if now - reported_at > 90:
         issues.append("Execução sem atualização")
-    if status not in {"POSITION_OPEN", "NO_TRADE", "WAITING_FOR_NEW_SIGNAL",
+    if status not in {"BUYS_PAUSED", "POSITION_OPEN", "NO_TRADE", "WAITING_FOR_NEW_SIGNAL",
                       "RECONCILED", "ORDER_PENDING", "ACCOUNT_READ_VERIFIED"}:
         issues.append("Verificar execução")
     if now - snapshot.get("checked_at_utc", 0) > 780:
